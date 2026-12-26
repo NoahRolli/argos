@@ -71,7 +71,9 @@ git add test_evil.py && git commit -m test
 git rm --cached test_evil.py 2>/dev/null; rm -f test_evil.py
 ```
 
-## License
+## Copyright
 
-No license chosen yet. Note that Ultralytics YOLO is AGPL-3.0, which can affect
-your options if you redistribute — worth deciding before going further.
+© 2026 Noah Rolli. All rights reserved. The code is public so that you can read
+it. Please ask me before you copy, change or use it.
+
+Argos uses Ultralytics YOLO, which has its own license (AGPL-3.0).
