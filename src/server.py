@@ -3,8 +3,8 @@
 Start (im Argos-Ordner, mit der Argos-venv):
     python -m src.server
 Standard: nur lokal (127.0.0.1:8020). Für Zugriff aus dem Heimnetz (z. B. auf Thoth):
-    ARGOS_HOST=0.0.0.0  und  ARGOS_TOKEN=<langes Zufallswort>  in .env – ohne Token startet
-    Argos dann nicht. Clients schicken den Token im Header "X-Argos-Token".
+    ARGOS_HOST=0.0.0.0, ARGOS_TOKEN=<langes Zufallswort> und ARGOS_ALLOWED_IPS=<IPs der Roboter>
+    in .env – ohne Token startet Argos dann nicht, fremde IPs bekommen 403. Clients schicken den Token im Header "X-Argos-Token".
 
 Endpunkte (alle JSON, ausser Bildern):
   GET  /health                 Zustand, Fehler, Zähler
@@ -37,6 +37,8 @@ HOST = os.getenv("ARGOS_HOST", "127.0.0.1")
 PORT = int(os.getenv("ARGOS_PORT", "8020"))
 TOKEN = os.getenv("ARGOS_TOKEN", "")
 LOKAL = HOST in ("127.0.0.1", "::1", "localhost")
+# Wer Argos ansprechen darf, wenn es im Netz lauscht (z. B. auf Thoth nur der Skylla-Pi)
+ALLOWED = {ip.strip() for ip in os.getenv("ARGOS_ALLOWED_IPS", "127.0.0.1,::1").split(",") if ip.strip()}
 MAX_BILD = 3_000_000
 
 if not LOKAL and len(TOKEN) < 24:
@@ -48,7 +50,9 @@ vision = VisionService()
 
 @app.middleware("http")
 async def guard(request: Request, call_next):
-    """Token prüfen (wenn gesetzt). Ohne Token nur lokal erreichbar (siehe oben)."""
+    """Absender und Token prüfen. Ohne Token nur lokal erreichbar (siehe oben)."""
+    if not LOKAL and (request.client is None or request.client.host not in ALLOWED):
+        return JSONResponse({"detail": "Forbidden"}, status_code=403)
     if TOKEN and not hmac.compare_digest(request.headers.get("x-argos-token", ""), TOKEN):
         return JSONResponse({"detail": "Unauthorized"}, status_code=401)
     return await call_next(request)
