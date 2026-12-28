@@ -33,3 +33,7 @@ pytest>=8.0                    # tests/
 
 # NOTE on Python version: target Python 3.12. If mediapipe wheels are not yet
 # available for your interpreter, fall back to 3.11 (pyenv makes this easy).
+
+# Argos als Dienst (src/server.py) – Skylla und andere Roboter fragen übers Netz
+fastapi>=0.115
+uvicorn[standard]>=0.32

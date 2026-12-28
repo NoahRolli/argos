@@ -1,19 +1,9 @@
-"""Few-shot personal recognition for ARGOS (Phase 3).
+"""Few-shot personal recognition for ARGOS (Phase 3) — hierarchical version.
 
-The "personal" learning track. YOLO26 (detector.py) proposes object boxes;
-here you teach ARGOS your own names for them. Labeling a box stores an
-embedding vector locally; future frames are matched by cosine similarity
-(nearest neighbor) — no retraining.
+YOLO26 gives the general class; your label refines it. Each example stores its
+YOLO class, and matching is scoped to the same class. Cosine nearest-neighbor.
 
-    python -m src.learner
-
-Controls in the preview window:
-    0-9   select that numbered box and label it (type the label in the terminal)
-    u     undo the last taught example
-    q/ESC quit
-
-Taught examples persist in data/embeddings/ (gitignored — as sensitive as
-captured images). First run downloads the MobileNet weights once (~10 MB).
+    python -m src.learner    (0-9 label, u undo, q/ESC quit)
 """
 from __future__ import annotations
 
@@ -36,8 +26,6 @@ _STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
 class Embedder:
-    """Turns an image crop (BGR ndarray) into an L2-normalized feature vector."""
-
     def __init__(self, device: str | None = None) -> None:
         self.device = device or config.DEVICE
         model = mobilenet_v3_small(weights=MobileNet_V3_Small_Weights.DEFAULT)
@@ -56,43 +44,51 @@ class Embedder:
 
 
 class EmbeddingStore:
-    """Labels + their example vectors, persisted to an .npz file."""
-
     def __init__(self, path: Path = _STORE_PATH) -> None:
         self.path = path
         self.labels: list[str] = []
+        self.classes: list[str] = []
         self.vectors: list[np.ndarray] = []
         if self.path.exists():
             data = np.load(self.path, allow_pickle=True)
             self.labels = list(data["labels"])
             self.vectors = [np.asarray(v, dtype=np.float32) for v in data["vectors"]]
+            self.classes = (list(data["classes"]) if "classes" in data.files
+                            else ["?"] * len(self.labels))
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         vecs = (np.stack(self.vectors).astype(np.float32)
                 if self.vectors else np.zeros((0, 1), np.float32))
-        np.savez(self.path, labels=np.array(self.labels, dtype=object), vectors=vecs)
+        np.savez(self.path,
+                 labels=np.array(self.labels, dtype=object),
+                 classes=np.array(self.classes, dtype=object),
+                 vectors=vecs)
 
-    def add(self, label: str, vector: np.ndarray) -> None:
+    def add(self, label: str, yolo_class: str, vector: np.ndarray) -> None:
         self.labels.append(label)
+        self.classes.append(yolo_class)
         self.vectors.append(vector)
         self.save()
 
     def undo(self) -> str | None:
         if not self.labels:
             return None
-        label = self.labels.pop()
+        self.classes.pop()
         self.vectors.pop()
+        label = self.labels.pop()
         self.save()
         return label
 
-    def match(self, vector: np.ndarray, threshold: float):
-        """Return (label, score) of the best match above threshold, else None."""
-        if not self.vectors:
-            return None
-        sims = [float(np.dot(vector, v)) for v in self.vectors]
-        idx = int(np.argmax(sims))
-        return (self.labels[idx], sims[idx]) if sims[idx] >= threshold else None
+    def match(self, vector: np.ndarray, yolo_class: str, threshold: float):
+        best = None
+        for lbl, cls, v in zip(self.labels, self.classes, self.vectors):
+            if cls != yolo_class and cls != "?":
+                continue
+            score = float(np.dot(vector, v))
+            if best is None or score > best[1]:
+                best = (lbl, score)
+        return best if (best and best[1] >= threshold) else None
 
 
 def run_learning_preview() -> None:
@@ -121,9 +117,11 @@ def run_learning_preview() -> None:
                     if store.labels:
                         crop = frame[max(0, y1):y2, max(0, x1):x2]
                         if crop.size:
-                            m = store.match(emb.embed(crop), config.RECOGNITION_THRESHOLD)
+                            m = store.match(emb.embed(crop), yolo_name,
+                                            config.RECOGNITION_THRESHOLD)
                             if m:
-                                text, color = f"[{i}] {m[0]} ({m[1]:.2f})", (0, 165, 255)
+                                text = f"[{i}] {yolo_name} | {m[0]} ({m[1]:.2f})"
+                                color = (0, 165, 255)
                     cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
                     cv2.putText(frame, text, (x1, max(20, y1 - 8)),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2, cv2.LINE_AA)
@@ -148,10 +146,11 @@ def run_learning_preview() -> None:
                         x1, y1, x2, y2 = b
                         crop = frame[max(0, y1):y2, max(0, x1):x2]
                         if crop.size:
-                            label = input(f"[ARGOS] Label für Box {idx} (YOLO: {yolo_name}): ").strip()
+                            label = input(f"[ARGOS] Label für [{idx}] (YOLO: {yolo_name}): ").strip()
                             if label:
-                                store.add(label, emb.embed(crop))
-                                print(f"[ARGOS] gelernt: {label!r} ({len(store.labels)} gesamt)")
+                                store.add(label, yolo_name, emb.embed(crop))
+                                print(f"[ARGOS] gelernt: {yolo_name} | {label!r} "
+                                      f"({len(store.labels)} gesamt)")
                             else:
                                 print("[ARGOS] abgebrochen")
                     else:

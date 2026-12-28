@@ -93,3 +93,8 @@ Thumbs.db
 *.log
 logs/
 data/enroll/
+data/cls_split/
+
+# Bibliothek aus Skylla/Argos-Dienst: Fotos eigener Gegenstände und Gegenbeispiele (persönlich)
+data/library.json
+data/negatives/
