@@ -2,7 +2,7 @@
 # Argos als systemd-Dienst (Linux, z. B. Thoth). Startet beim Booten, bei Absturz neu.
 # Logs: journalctl -u argos -f
 # Vorher in .env: ARGOS_HOST=0.0.0.0, ARGOS_TOKEN=<openssl rand -hex 32>,
-#                 ARGOS_ALLOWED_IPS=127.0.0.1,::1,192.168.0.13 (Skylla-Pi), DEVICE=cuda
+#                 ARGOS_ALLOWED_IPS=127.0.0.1,::1,<IP-DES-PI> (Skylla), DEVICE=cuda
 set -euo pipefail
 ARGOS="$(cd "$(dirname "$0")/.." && pwd)"
 PY="$ARGOS/.venv/bin/python"

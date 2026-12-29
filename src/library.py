@@ -4,6 +4,8 @@ Ablage bleibt Argos-kompatibel (Argos kann daraus später selbst trainieren):
   Argos/data/datasets/<name>/      Beispiele (Ausschnitte, JPEG)
   Argos/data/negatives/<name>/     Gegenbeispiele ("das ist es NICHT")
   Argos/data/library.json          Kategorie und Anzeigename pro Ordner
+  Argos/data/enroll/<Name>/        Gesichter (Kategorie "Faces", id "face-<Name>"): ganze Fotos,
+                                   Argos sucht das Gesicht darin; die Gesichter-DB wird neu gebaut
 Die Fotos sind die Wahrheit: Nach jeder Änderung werden die Vergleichswerte des
 Gegenstands im Few-Shot-Speicher (Klasse "*") und die Gegenbeispiele neu berechnet.
 Teil von Argos (Dienst für mehrere Kameras/Roboter, siehe server.py).
@@ -27,7 +29,9 @@ MAX_BILDER = 50                 # pro Upload-Anfrage (Frontend schickt in 10er-P
 MAX_BYTES = 4_000_000           # pro Bild (Base64-dekodiert)
 MAX_SEITE = 800                 # gespeicherte Ausschnitte höchstens so gross
 _NAME = re.compile(r"[\w äöüÄÖÜéèàß.'-]{1,40}")
-_DATEI = re.compile(r"[\w.-]{1,80}\.jpe?g")
+_DATEI = re.compile(r"[\w.-]{1,80}\.(jpe?g|png)", re.IGNORECASE)
+GESICHT = "face-"               # id-Präfix für Personen (Gesichter)
+GESICHTER = "Faces"             # Kategorie in der Bibliothek
 
 
 # Sondereintrag: Fotos von leerem Tisch, Schneidematte, Wand … zählen nie als Treffer
@@ -59,6 +63,10 @@ class Library:
     def _ordner(self, sid: str, art: str) -> Path:
         if not re.fullmatch(r"[\w-]{1,60}", sid) or art not in ("pos", "neg"):
             raise ValueError("Invalid object")
+        if sid.startswith(GESICHT):
+            if art != "pos":
+                raise ValueError("Faces have no counter-examples")
+            return self.data / "enroll" / sid[len(GESICHT):]
         return self.data / ("datasets" if art == "pos" else "negatives") / sid
 
     def migrate(self) -> None:
@@ -94,13 +102,21 @@ class Library:
                 "pos": len(self._bilder(sid, "pos")),
                 "neg": len(self._bilder(sid, "neg")),
             })
+        d = self.data / "enroll"
+        if d.exists():
+            for p in sorted(d.iterdir()):
+                if p.is_dir() and not p.name.startswith("."):
+                    sid = GESICHT + p.name
+                    out.append({"id": sid, "name": p.name, "category": GESICHTER,
+                                "pos": len(self._bilder(sid, "pos")), "neg": 0})
         return out
 
     def _bilder(self, sid: str, art: str) -> list[str]:
         d = self._ordner(sid, art)
         if not d.exists():
             return []
-        return sorted(p.name for p in d.iterdir() if p.suffix.lower() in (".jpg", ".jpeg"))
+        return sorted(p.name for p in d.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png")
+                      and _DATEI.fullmatch(p.name))
 
     def category(self, gesagt: str) -> tuple[str, list[str]] | None:
         """Gesagtes einer Kategorie zuordnen ("Lego minifigure") -> (Kategorie, Namen darin)."""
@@ -108,7 +124,7 @@ class Library:
         g = re.sub(r"^(the|a|an|any|some) ", "", gesagt.strip().lower()).rstrip("s")
         kats: dict[str, list[str]] = {}
         for it in self.items():
-            if it["id"] != HINTERGRUND_ID and it["pos"]:
+            if it["id"] != HINTERGRUND_ID and it["pos"] and not it["id"].startswith(GESICHT):
                 kats.setdefault(it["category"], []).append(it["name"])
         norm = {k.lower().replace(" ", ""): k for k in kats if k != "Unsorted"}
         nahe = difflib.get_close_matches(g.replace(" ", ""), list(norm), n=1, cutoff=0.8)
@@ -130,6 +146,12 @@ class Library:
         category, name = category.strip() or "Unsorted", name.strip()
         if not _NAME.fullmatch(name) or not _NAME.fullmatch(category):
             raise ValueError("Category and name: 1–40 characters")
+        if category.lower() in ("faces", "face", "gesichter", "people", "persons"):
+            ordner = re.sub(r"[^\w-]+", "_", name).strip("_")
+            if not ordner:
+                raise ValueError("Invalid name")
+            (self.data / "enroll" / ordner).mkdir(parents=True, exist_ok=True)
+            return GESICHT + ordner
         sid = slug(name)
         meta = self._meta()
         for other, m in meta.items():
@@ -181,6 +203,12 @@ class Library:
         self.rebuild(sid)
 
     def delete_item(self, sid: str) -> None:
+        if sid.startswith(GESICHT):
+            d = self._ordner(sid, "pos")
+            if d.exists():
+                shutil.rmtree(d)
+            self.rebuild(sid)
+            return
         for art in ("pos", "neg"):
             d = self._ordner(sid, art)
             if d.exists():
@@ -203,6 +231,14 @@ class Library:
         return vecs
 
     def rebuild(self, sid: str) -> None:
+        if sid.startswith(GESICHT):      # Gesichter: ganze DB aus data/enroll neu bauen
+            fid = self.b._fid
+            if fid is None:
+                raise ValueError("Face recognition is off")
+            with self.b._models_lock:
+                fid.enroll_from_folder()
+            self.b.face_ok = bool(fid.vectors)
+            return
         if self.b._emb is None or self.b._store is None:
             raise ValueError("Object learning is off")
         with self.b._models_lock:

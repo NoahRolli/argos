@@ -29,6 +29,9 @@ log = logging.getLogger("argos.vision")
 ARGOS = Path(__file__).resolve().parents[1]     # Projektordner von Argos
 YOLO_CONF = 0.45
 OBJ_JEDES = 2                 # YOLO nur jedes 2. Mal (Gesichter jedes Mal)
+# Frei eingelernte Gegenstände auch ohne aktive Suche dauernd abtasten (teuer – für Thoth mit GPU)
+IMMER_SUCHEN = os.getenv("ARGOS_ALWAYS_SCAN", "0") == "1"
+IMMER_MAX = int(os.getenv("ARGOS_ALWAYS_SCAN_MAX", "8"))
 SCAN_JEDES = 3                # freie Suche (free_finder) nur jedes 3. Mal, nur bei aktiver Suche
 
 
@@ -218,10 +221,11 @@ class VisionService:
             faces = self._faces(self._fid, frame) if self._fid is not None else []
             if self._det is not None and n % OBJ_JEDES == 0:
                 self._objects_last = self._objects(self._det, frame)
-            if not self.scan_for or self._emb is None or self.frei_verwerfen:
+            suchen = self.scan_for or (self.free_labels()[:IMMER_MAX] if IMMER_SUCHEN and self._store else [])
+            if not suchen or self._emb is None or self.frei_verwerfen:
                 self._frei_last, self.frei_verwerfen = [], False
             elif n % SCAN_JEDES == 0:
-                self._frei_last = [t for lbl in self.scan_for for t in self._frei(frame, lbl)]
+                self._frei_last = [t for lbl in suchen for t in self._frei(frame, lbl)]
             gesehen = self._pruefen(frame, self._objects_last + self._frei_last)
         self._last = (frame, faces, self._objects_last)
         self.result = ArgosResult(self.result.seq + 1, faces, gesehen)
