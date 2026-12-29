@@ -109,7 +109,8 @@ class VisionService:
             log.warning(self.error)
         try:
             Detector = _import("src.detector").Detector
-            det = Detector(model=str(ARGOS / "yolo26n.pt"), conf=YOLO_CONF)
+            modell = ARGOS / "models" / "yolo26n.pt"
+            det = Detector(model=str(modell if modell.exists() else ARGOS / "yolo26n.pt"), conf=YOLO_CONF)
             self.obj_ok = True
             log.info("Argos-Objekterkennung geladen (device=%s)", det.device)
         except Exception as e:
