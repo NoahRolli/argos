@@ -1,79 +1,95 @@
-# ARGOS
+# Argos
 
-Local, privacy-first computer vision for macOS (Apple Silicon). ARGOS sees what
-your camera sees, recognizes objects in real time, learns new ones from your
-feedback, and reads hand gestures as commands — **fully on-device, no cloud**.
+Image recognition that runs at home. Argos recognises faces and objects, learns
+new ones from a few photos and answers other programs over the network.
 
-## Why fully local
+Its first user is [Skylla](https://github.com/NoahRolli/skylla), my robot arm:
+it sends camera images, Argos replies with what it sees and where.
 
-Camera frames are personal, sometimes biometric, data. Keeping every step on the
-machine means that data never leaves it — that is ARGOS's primary security
-property, not an afterthought.
+## What it can do
 
-## Architecture
+| Feature | How |
+|---|---|
+| **Everyday objects** | YOLO26, 80 pretrained classes |
+| **Faces** | YuNet finds them, SFace tells known people apart |
+| **Own objects** | Learned from a few photos, no training needed: each photo becomes a list of numbers, the most similar one wins |
+| **Free search** | Finds learned objects that YOLO does not see at all, such as a Lego figure |
+| **Feedback** | "Yes" adds the picture as an example, "no" as a counterexample |
+| **Library** | Photos per object, sorted by category, can be added and deleted |
 
-| Module            | Role                                                        |
-|-------------------|-------------------------------------------------------------|
-| `src/camera.py`   | Frame source — built-in cam now, USB/RTSP later (OpenCV)    |
-| `src/detector.py` | General object detection (YOLO26, MPS-accelerated)          |
-| `src/learner.py`  | Personal few-shot recognition (embeddings + NN) — planned   |
-| `src/gestures.py` | Hand landmarks + gesture classification (MediaPipe) — planned |
-| `src/config.py`   | Loads all configuration from `.env`                         |
+## Privacy
 
-Two learning tracks: general categories come pretrained from YOLO26; your own
-objects are learned few-shot — an embedding is stored with the label you give,
-and recognition is a nearest-neighbor lookup. No GPU retraining.
+Camera images and faces are personal data. Argos therefore works locally and
+uses no cloud.
 
-## Status
+- The service analyses images in memory. It stores a photo only when I teach
+  something or give feedback.
+- Photos, learned faces and models are never part of this repository.
+- On the network Argos starts only with a token and answers only the addresses
+  on its list.
+- A pre-commit hook blocks media files, models and common secret patterns.
 
-- [x] Phase 0 — Foundation & security (gitignore, pre-commit hook, config)
-- [x] Phase 1 — Camera loop with live preview
-- [x] Phase 2 — Real-time object detection (YOLO26)
-- [ ] Phase 3 — Few-shot learning from feedback
-- [ ] Phase 4 — Hand-gesture commands
-- [ ] Phase 5 — Additional camera sources (USB / RTSP)
+## Setup
 
-## Setup (Apple Silicon)
+Python 3.12. Runs on macOS (Apple Silicon) and Linux.
 
 ```bash
+git clone https://github.com/NoahRolli/argos.git && cd argos
 python3 -m venv .venv && source .venv/bin/activate
-pip install -U pip && pip install -r requirements.txt
+pip install -r requirements.txt
 cp .env.example .env
-
-chmod +x scripts/pre-commit-hook.sh
 ln -sf ../../scripts/pre-commit-hook.sh .git/hooks/pre-commit
+python -m src.server
 ```
 
-macOS prompts for camera access on first run; grant it under
-System Settings → Privacy & Security → Camera. Run the previews from the
-project root:
+It now listens on `127.0.0.1:8020`, on this computer only. To run it in the
+background, use `scripts/install_service.sh` (macOS) or
+`scripts/install_service_linux.sh` (Linux).
 
-```bash
-python -m src.camera      # plain camera feed
-python -m src.detector    # feed with object detection
-```
+To reach it from other devices, add to `.env`:
 
-## Security
+| Setting | Meaning |
+|---|---|
+| `ARGOS_HOST=0.0.0.0` | Listen on the network |
+| `ARGOS_TOKEN` | Long random value, for example from `openssl rand -hex 32` |
+| `ARGOS_ALLOWED_IPS` | Addresses that may ask, separated by commas |
+| `DEVICE` | `mps` (Apple), `cuda` (NVIDIA) or `cpu` |
 
-ARGOS extends a repo-level baseline with the camera-data dimension:
+## API
 
-- Never committed: captured frames, datasets, learned embeddings, model weights
-  (all gitignored; embeddings are treated as sensitive as secrets).
-- A pre-commit hook blocks media files, embedding blobs, model weights, and
-  common secret patterns before they can be committed.
-- No telemetry, no network calls in normal operation, no silent frame saving.
+Clients send the token in the header `X-Argos-Token`.
 
-To verify the hook is active, try committing a fake secret — it must be blocked:
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/health` | State and counters |
+| POST | `/analyze` | JPEG in, faces and objects out |
+| POST | `/feedback` | Was the search result right? |
+| POST | `/snapshot`, `/learn`, `/learn_box`, `/undo` | Teach new faces and objects |
+| GET | `/labels` | Everything it can search for |
+| GET, POST | `/library/…` | Manage the photos |
 
-```bash
-printf 'API_KEY = "%s"\n' 'sk-1234567890abcdefghijklmnop' > test_evil.py
-git add test_evil.py && git commit -m test
-git rm --cached test_evil.py 2>/dev/null; rm -f test_evil.py
-```
+## Structure
 
-## Copyright
+| File | Purpose |
+|---|---|
+| `src/server.py` | HTTP service |
+| `src/vision_service.py` | Combines all recognisers for one image |
+| `src/detector.py` | Everyday objects (YOLO26) |
+| `src/faces.py` | Faces |
+| `src/learner.py`, `src/free_finder.py` | Own objects |
+| `src/feedback.py`, `src/library.py` | Feedback and photo library |
+| `src/app.py`, `src/main.py` | Standalone window with the camera of the computer |
+| `src/train.py` | Optional: trains a classifier on the collected photos |
 
-© 2026 Noah Rolli. All rights reserved. The code is public so that you can read
-it. Please ask me before you copy, change or use it.
+## Roadmap
 
-Argos uses Ultralytics YOLO, which has its own license (AGPL-3.0).
+- [x] Objects, faces, own objects, free search
+- [x] Service for other programs, photo library
+- [ ] Hand tracking, which still runs in Skylla
+- [ ] View from above: where on the table does an object lie?
+- [ ] More cameras
+
+## License
+
+AGPL-3.0, see [LICENSE](LICENSE). Argos uses Ultralytics YOLO, which has the
+same license.
