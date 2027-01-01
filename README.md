@@ -17,6 +17,10 @@ it sends camera images, Argos replies with what it sees and where.
 | **Feedback** | "Yes" adds the picture as an example, "no" as a counterexample |
 | **Library** | Photos per object, sorted by category, can be added and deleted |
 
+![Library with a mug: examples and counterexamples](assets/library.png)
+
+*The library, opened in Skylla. The sample pictures are drawn in 3D, not real photos.*
+
 ## Privacy
 
 Camera images and faces are personal data. Argos therefore works locally and
